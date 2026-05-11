@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   ChevronLeft,
@@ -25,6 +25,9 @@ import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import { ProductCard } from '@/components/product/ProductCard';
 import { useAuth, useCart, useWishlist } from '@/context/AppContext';
+import { useQueryClient } from '@tanstack/react-query';
+import { useProduct, useProductsList, productKeys } from '@/hooks/useProductQueries';
+import { mapApiProductToCard } from '@/lib/productMapping';
 // @ts-ignore
 import api from '../api/axios';
 
@@ -39,11 +42,63 @@ const ProductDetail = () => {
   const { toggleItem, isInWishlist } = useWishlist();
   const { user } = useAuth();
   const { toast } = useToast();
-  
-  const [product, setProduct] = useState<any | null>(null);
-  const [relatedProducts, setRelatedProducts] = useState<any[]>([]);
-  const [visibleRelated, setVisibleRelated] = useState(16); // Show 4 rows of 4 initially
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+
+  const { data: raw, isPending: loading, isError } = useProduct(id);
+  const category = raw?.category as string | undefined;
+  const rawId = raw?._id != null ? String(raw._id) : undefined;
+  const { data: relatedPage } = useProductsList(
+    {
+      page: 1,
+      limit: 40,
+      sort: 'popular',
+      category: category || undefined,
+      exclude: rawId,
+    },
+    { enabled: Boolean(category && rawId) }
+  );
+
+  const product = useMemo(() => {
+    if (!raw) return null;
+    const found = raw as Record<string, unknown>;
+    const imagesArray =
+      (found.images as string[] | undefined)?.length
+        ? (found.images as string[])
+        : [String(found.image || 'https://placehold.co/600x600?text=No+Image')];
+    const reviews = (found.reviews as unknown[]) || [];
+    return {
+      id: String(found._id),
+      name: String(found.name ?? ''),
+      description: String(found.description ?? ''),
+      price: Number(found.finalPrice ?? found.price ?? 0),
+      originalPrice: Number(found.basePrice ?? found.price ?? 0),
+      category: String(found.category || 'Component'),
+      stock: Number(found.stock ?? 0),
+      image: imagesArray[0],
+      images: imagesArray,
+      rating: Number(found.rating ?? 0),
+      reviewCount: reviews.length,
+      reviews,
+      isNew: Boolean(found.isNew),
+      subcategory: Array.isArray(found.subCategories)
+        ? (found.subCategories as string[]).join(', ')
+        : '',
+      tags: Array.isArray(found.subCategories)
+        ? (found.subCategories as string[])
+        : ['Gadget', 'Tech', String(found.category)],
+      specifications: (found.specifications as Record<string, string>) || {},
+    };
+  }, [raw]);
+
+  const relatedProducts = useMemo(
+    () =>
+      (relatedPage?.items ?? []).map((p) =>
+        mapApiProductToCard(p as Record<string, unknown>)
+      ),
+    [relatedPage]
+  );
+
+  const [visibleRelated, setVisibleRelated] = useState(16);
   const [quantity, setQuantity] = useState(1);
   const [selectedImage, setSelectedImage] = useState(0);
   const [zoomStyle, setZoomStyle] = useState<React.CSSProperties>({});
@@ -104,60 +159,8 @@ const ProductDetail = () => {
   };
 
   useEffect(() => {
-    const fetchProduct = async () => {
-      try {
-        setLoading(true);
-        const { data } = await api.get('/products');
-        const found = data.find((p: any) => p._id === id || p.productId === id);
-
-        if (found) {
-          // Robust Image Logic: Use direct URL
-          const imagesArray = (found.images && found.images.length > 0) 
-            ? found.images 
-            : [found.image || 'https://placehold.co/600x600?text=No+Image'];
-
-          setProduct({
-            id: found._id,
-            name: found.name,
-            description: found.description,
-            price: found.finalPrice || found.price || 0,
-            originalPrice: found.basePrice || found.price || 0,
-            category: found.category || 'Component',
-            stock: found.stock || 0,
-            image: imagesArray[0], 
-            images: imagesArray,
-            rating: found.rating || 0,
-            reviewCount: found.reviews ? found.reviews.length : 0,
-            reviews: found.reviews || [],
-            isNew: found.isNew || false,
-            subcategory: found.subCategories ? found.subCategories.join(', ') : "",
-            tags: found.subCategories || ["Gadget", "Tech", found.category],
-            specifications: found.specifications || {}
-          });
-
-          const related = data
-            .filter((p: any) => p.category === found.category && p._id !== found._id)
-            .slice(0, 40)
-            .map((p: any) => ({
-              id: p._id,
-              name: p.name,
-              price: p.finalPrice || p.price,
-              originalPrice: p.basePrice || p.price,
-              image: (p.images && p.images.length > 0) ? p.images[0] : p.image,
-              category: p.category,
-              rating: p.rating || 0,
-              reviewCount: p.numReviews || 0,
-              isNew: p.isNew
-            }));
-          setRelatedProducts(related);
-        }
-      } catch (error) {
-        console.error("Error fetching details", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    if (id) fetchProduct();
+    setSelectedImage(0);
+    setVisibleRelated(16);
   }, [id]);
 
   const handleAddToCart = () => { if (product) addItem(product, quantity); };
@@ -179,18 +182,8 @@ const ProductDetail = () => {
       });
       
       setNewReview({ rating: 0, comment: '' });
-      // Refresh product data
       if (id) {
-          const { data } = await api.get('/products');
-          const found = data.find((p: any) => p._id === id || p.productId === id);
-          if (found) {
-              setProduct({
-                  ...product,
-                  rating: found.rating,
-                  reviewCount: found.reviews ? found.reviews.length : 0,
-                  reviews: found.reviews || []
-              });
-          }
+        await queryClient.invalidateQueries({ queryKey: productKeys.detail(id) });
       }
     } catch (error: any) {
       toast({
@@ -215,7 +208,7 @@ const ProductDetail = () => {
     );
   }
 
-  if (!product) {
+  if (!loading && (isError || !product)) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
         <Navbar />
@@ -248,7 +241,7 @@ const ProductDetail = () => {
             <ChevronRight className="h-4 w-4" />
             <Link to="/products" className="hover:text-foreground">Products</Link>
             <ChevronRight className="h-4 w-4" />
-            <Link to={`/products?category=${product.category}`} className="hover:text-foreground capitalize">
+            <Link to={`/products?category=${encodeURIComponent(product.category)}`} className="hover:text-foreground capitalize">
               {product.category?.replace('-', ' ')}
             </Link>
             <ChevronRight className="h-4 w-4" />

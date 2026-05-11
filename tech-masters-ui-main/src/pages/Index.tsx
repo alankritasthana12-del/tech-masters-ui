@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -14,8 +14,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { ProductCard } from '@/components/product/ProductCard';
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
-// @ts-ignore
-import api from '@/api/axios'; 
+import { useCategories, useProductsList } from '@/hooks/useProductQueries';
+import { mapApiProductToCard } from '@/lib/productMapping';
 
 const highlights = [
   {
@@ -40,73 +40,56 @@ const highlights = [
   },
 ];
 
+const HOME_MIN_PRICE = 251;
+
 const Index = () => {
-  const [products, setProducts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: categoryRows = [], isPending: categoriesLoading } = useCategories();
 
-  // ✅ Fetch Products from Backend
-  useEffect(() => {
-    const fetchProducts = async () => {
-      try {
-        const { data } = await api.get('/products');
-        
-        // Map Backend Data for UI
-        const mappedProducts = data.map((p: any) => ({
-          id: p._id,
-          name: p.name,
-          category: p.category,
-          price: p.finalPrice || p.price,
-          originalPrice: p.basePrice || p.price,
-          // Handle Images safely
-          image: (p.images && p.images.length > 0) ? p.images[0] : p.image,
-          stock: p.stock,
-          rating: p.rating || 0,
-          reviewCount: p.numReviews || 0,
-          isNew: p.isNew
-        }));
+  const featuredQ = useProductsList({
+    page: 1,
+    limit: 8,
+    sort: 'popular',
+    minPrice: HOME_MIN_PRICE,
+  });
+  const popularQ = useProductsList({
+    page: 1,
+    limit: 8,
+    sort: 'rating',
+    minPrice: HOME_MIN_PRICE,
+  });
+  const newestQ = useProductsList({
+    page: 1,
+    limit: 8,
+    sort: 'newest',
+    minPrice: HOME_MIN_PRICE,
+  });
 
-        setProducts(mappedProducts);
-      } catch (error) {
-        console.error("Failed to fetch products for home", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchProducts();
-  }, []);
+  const loading =
+    categoriesLoading ||
+    featuredQ.isPending ||
+    popularQ.isPending ||
+    newestQ.isPending;
 
-  // ✅ 1. Dynamic Categories Generator
-  const categories = useMemo(() => {
-    const catMap = new Map();
-    products.forEach(p => {
-      if (!p.category) return;
-      const current = catMap.get(p.category) || 0;
-      catMap.set(p.category, current + 1);
-    });
+  const categories = useMemo(
+    () =>
+      categoryRows.slice(0, 8).map((c, index) => ({
+        id: index,
+        name: c.name,
+        slug: c.name,
+        productCount: c.count,
+      })),
+    [categoryRows]
+  );
 
-    return Array.from(catMap.entries()).map(([name, count], index) => ({
-      id: index,
-      name: name,
-      slug: name,
-      productCount: count
-    })).slice(0, 8); // Top 8 Categories only
-  }, [products]);
-
-  // ✅ Utility: Shuffle array randomly
-  const shuffleArray = (arr: any[]) => {
-    const a = [...arr];
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
-  };
-
-  // ✅ 2. Section Data Logic – filtered to price > ₹250 and randomized
-  const eligibleProducts = useMemo(() => products.filter(p => p.price > 250), [products]);
-  const newArrivals = useMemo(() => shuffleArray(eligibleProducts).slice(0, 4), [eligibleProducts]);
-  const featuredProducts = useMemo(() => shuffleArray(eligibleProducts).slice(0, 4), [eligibleProducts]);
-  const popularProducts = useMemo(() => shuffleArray(eligibleProducts).slice(0, 4), [eligibleProducts]);
+  const featuredProducts = (featuredQ.data?.items ?? []).map((p) =>
+    mapApiProductToCard(p as Record<string, unknown>)
+  );
+  const popularProducts = (popularQ.data?.items ?? []).map((p) =>
+    mapApiProductToCard(p as Record<string, unknown>)
+  );
+  const newArrivals = (newestQ.data?.items ?? []).map((p) =>
+    mapApiProductToCard(p as Record<string, unknown>)
+  );
 
   if (loading) {
      return (
@@ -209,7 +192,7 @@ const Index = () => {
                 {categories.map((category) => (
                 <Link
                     key={category.id}
-                    to={`/products?category=${category.slug}`}
+                    to={`/products?category=${encodeURIComponent(category.slug)}`}
                     className="group p-4 rounded-xl bg-card border border-border/50 hover:border-primary/50 hover:shadow-lg transition-all duration-300 text-center"
                 >
                     <div className="h-12 w-12 mx-auto rounded-lg gradient-primary opacity-80 group-hover:opacity-100 flex items-center justify-center mb-3 transition-opacity">
@@ -249,7 +232,7 @@ const Index = () => {
                 ))}
             </div>
           ) : (
-            <p className="text-center py-8 text-muted-foreground">Loading products...</p>
+            <p className="text-center py-8 text-muted-foreground">No featured products in this price range yet.</p>
           )}
         </div>
       </section>

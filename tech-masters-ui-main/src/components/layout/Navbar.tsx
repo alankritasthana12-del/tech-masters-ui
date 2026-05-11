@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -39,8 +39,7 @@ import {
 } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
 import { useCart, useAuth, useSearch, useWishlist } from '@/context/AppContext';
-// @ts-ignore
-import api from '../../api/axios'; 
+import { useCategories } from '@/hooks/useProductQueries';
 
 // ✅ MAPPING REAL DATABASE CATEGORIES TO ICONS
 const getCategoryIcon = (categoryName: string) => {
@@ -65,41 +64,16 @@ export const Navbar: React.FC = () => {
   const { user, isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
 
-  // ✅ DYNAMIC CATEGORY STATE
-  const [dbCategories, setDbCategories] = useState<{name: string, count: number}[]>([]);
-
-  // ✅ FETCH CATEGORIES ON NAVBAR LOAD
-  useEffect(() => {
-    const fetchCategoriesForNav = async () => {
-      try {
-        const { data } = await api.get('/products');
-        
-        // Extract unique categories and count them (matching ProductListing logic)
-        const counts: Record<string, number> = {};
-        data.forEach((p: any) => {
-            if (p.category) {
-                counts[p.category] = (counts[p.category] || 0) + 1;
-            }
-        });
-
-        // Convert to array and sort by count (highest first)
-        const sortedCategories = Object.keys(counts)
-            .map(cat => ({ name: cat, count: counts[cat] }))
-            .sort((a, b) => b.count - a.count);
-
-        setDbCategories(sortedCategories);
-      } catch (err) {
-        console.error("Failed to load categories for nav", err);
-      }
-    };
-    fetchCategoriesForNav();
-  }, []);
+  const { data: categoryRows = [] } = useCategories();
+  const dbCategories = categoryRows.map((c) => ({
+    name: c.name,
+    count: c.count,
+  }));
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    // Navigate to products page to show results
     if (query.trim()) {
-      navigate(`/products`);
+      navigate(`/products?q=${encodeURIComponent(query.trim())}`);
     }
   };
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { useReactToPrint } from 'react-to-print';
 import { 
@@ -12,7 +13,8 @@ import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Separator } from '@/components/ui/separator';
 // @ts-ignore
-import api from '@/api/axios'; 
+import api from '@/api/axios';
+import { useProductsInventory, useCategories, productKeys } from '@/hooks/useProductQueries';
 
 const formatPrice = (price: number) => {
   return new Intl.NumberFormat('en-IN', {
@@ -56,6 +58,7 @@ const getOrderTotal = (order: any) => {
 
 const AdminDashboard = () => {
   const location = useLocation();
+  const queryClient = useQueryClient();
 
   // --- TABS STATE ---
   const [activeTab, setActiveTab] = useState('orders'); 
@@ -69,13 +72,35 @@ const AdminDashboard = () => {
   const [orderStatusFilter, setOrderStatusFilter] = useState('All');
   const invoiceRef = useRef(null); 
 
-  // --- PRODUCTS STATE ---
-  const [products, setProducts] = useState<any[]>([]);
-  const [productsLoading, setProductsLoading] = useState(false);
+  // --- PRODUCTS (paginated inventory) ---
+  const [adminProductPage, setAdminProductPage] = useState(1);
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const invParams = useMemo(
+    () => ({
+      page: adminProductPage,
+      limit: 50,
+      ...(productSearchTerm.trim() ? { q: productSearchTerm.trim() } : {}),
+      ...(selectedCategory !== 'All' ? { category: selectedCategory } : {}),
+    }),
+    [adminProductPage, productSearchTerm, selectedCategory]
+  );
+
+  const { data: invData, isLoading: productsLoading } = useProductsInventory(
+    invParams,
+    activeTab === 'products'
+  );
+  const products = invData?.items ?? [];
+  const invTotalPages = invData?.pages ?? 1;
+
+  const { data: categoryRows = [] } = useCategories();
+  const categoryTabs = useMemo(
+    () => ['All', ...categoryRows.map((c) => c.name)],
+    [categoryRows]
+  );
 
   // --- STATS STATE ---
   const [stats, setStats] = useState({
@@ -112,22 +137,13 @@ const AdminDashboard = () => {
     }
   };
 
-  const fetchProducts = async () => {
-    try {
-        setProductsLoading(true);
-        const { data } = await api.get('/products');
-        setProducts(data);
-    } catch (error) {
-        console.error("Failed to fetch products:", error);
-    } finally {
-        setProductsLoading(false);
-    }
-  };
-
   useEffect(() => {
     fetchOrders();
-    fetchProducts();
   }, []);
+
+  useEffect(() => {
+    setAdminProductPage(1);
+  }, [productSearchTerm, selectedCategory]);
 
   const calculateStats = (data: any[]) => {
     const totalOrders = data.length;
@@ -155,9 +171,10 @@ const AdminDashboard = () => {
     formData.append('file', file);
     try {
         setUploading(true);
-        const response = await api.post('/products/upload', formData, { headers: { 'Content-Type': 'multipart/form-data' }});
-        alert(`Success! ${response.data.count} products added/updated.`);
-        fetchProducts(); 
+        const response = await api.post('/products/upload', formData);
+        alert(response.data?.message || 'Upload successful.');
+        await queryClient.invalidateQueries({ queryKey: productKeys.all });
+        await queryClient.invalidateQueries({ queryKey: productKeys.categories });
     } catch (error: any) {
         alert(error.response?.data?.message || 'Upload failed.');
     } finally {
@@ -169,34 +186,27 @@ const AdminDashboard = () => {
   const handleDeleteAllProducts = async () => {
     if (!window.confirm("⚠️ WARNING: Are you sure you want to delete ALL products?\nThis action cannot be undone!")) return;
     try {
-        setProductsLoading(true);
-        await api.delete('/products/delete-all'); 
-        setProducts([]);
-        alert("All products deleted successfully.");
+        await api.delete('/products/delete-all');
+        setAdminProductPage(1);
+        await queryClient.invalidateQueries({ queryKey: productKeys.all });
+        await queryClient.invalidateQueries({ queryKey: productKeys.categories });
+        alert('All products deleted successfully.');
     } catch (error) {
-        alert("Failed to delete all products.");
-    } finally {
-        setProductsLoading(false);
+        alert('Failed to delete all products.');
     }
   };
 
   const handleDeleteProduct = async (id: string) => {
       if(!window.confirm("Are you sure you want to delete this product?")) return;
       try {
-          await api.delete(`/products/${id}`); 
-          setProducts(prev => prev.filter(p => p._id !== id));
+          await api.delete(`/products/${id}`);
+          await queryClient.invalidateQueries({ queryKey: productKeys.all });
+          await queryClient.invalidateQueries({ queryKey: productKeys.categories });
       } catch (error) {
           alert("Failed to delete product");
       }
   };
 
-  const categories = ['All', ...Array.from(new Set(products.map(p => p.category || 'Uncategorized')))];
-  
-  const filteredProducts = products.filter(p => {
-      const matchesSearch = p.name.toLowerCase().includes(productSearchTerm.toLowerCase());
-      const matchesCat = selectedCategory === 'All' || p.category === selectedCategory || (!p.category && selectedCategory === 'Uncategorized');
-      return matchesSearch && matchesCat;
-  });
 
   const filteredOrders = orders.filter(o => {
       // ✅ SEARCH BY NEW orderId OR OLD _id
@@ -227,7 +237,7 @@ const AdminDashboard = () => {
     setIsSheetOpen(true);
   };
 
-  if (ordersLoading && products.length === 0) {
+  if (ordersLoading) {
     return <div className="flex justify-center items-center h-96"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
   }
 
@@ -348,7 +358,7 @@ const AdminDashboard = () => {
                 <CardHeader className="py-4 border-b bg-muted/20">
                     <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-hide">
                         <span className="text-sm font-bold text-muted-foreground uppercase mr-2 shrink-0">Categories:</span>
-                        {categories.map(cat => (
+                        {categoryTabs.map(cat => (
                             <Badge 
                                 key={cat} 
                                 variant={selectedCategory === cat ? 'default' : 'outline'}
@@ -375,10 +385,10 @@ const AdminDashboard = () => {
                             <tbody className="divide-y divide-border">
                                 {productsLoading ? (
                                     <tr><td colSpan={5} className="p-8 text-center"><Loader2 className="h-6 w-6 animate-spin mx-auto"/></td></tr>
-                                ) : filteredProducts.length === 0 ? (
+                                ) : products.length === 0 ? (
                                     <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">No products found matching your search or category.</td></tr>
                                 ) : (
-                                    filteredProducts.map((product) => (
+                                    products.map((product) => (
                                         <tr key={product._id} className="hover:bg-muted/10">
                                             <td className="px-4 py-3 font-medium flex items-center gap-3">
                                                 {product.images && product.images[0] && (
@@ -400,6 +410,31 @@ const AdminDashboard = () => {
                             </tbody>
                         </table>
                     </div>
+                    {invTotalPages > 1 && (
+                      <div className="flex items-center justify-center gap-2 p-4 border-t">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={adminProductPage <= 1}
+                          onClick={() => setAdminProductPage((p) => Math.max(1, p - 1))}
+                        >
+                          Previous
+                        </Button>
+                        <span className="text-sm text-muted-foreground">
+                          Page {adminProductPage} of {invTotalPages}
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={adminProductPage >= invTotalPages}
+                          onClick={() =>
+                            setAdminProductPage((p) => Math.min(invTotalPages, p + 1))
+                          }
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    )}
                 </CardContent>
             </Card>
         </div>

@@ -65,4 +65,10 @@ const productSchema = new mongoose.Schema({
     }
 });
 
+productSchema.index({ category: 1, finalPrice: 1 });
+productSchema.index({ finalPrice: 1 });
+productSchema.index({ stock: 1 });
+productSchema.index({ createdAt: -1 });
+productSchema.index({ name: 'text', description: 'text' });
+
 module.exports = mongoose.model('Product', productSchema);

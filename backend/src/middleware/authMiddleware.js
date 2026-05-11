@@ -15,13 +15,34 @@ exports.protect = async (req, res, next) => {
             // Get user from the token
             req.user = await User.findById(decoded.id).select('-password');
 
-            next();
+            return next();
         } catch (error) {
-            res.status(401).json({ message: 'Not authorized, token failed' });
+            return res.status(401).json({ message: 'Not authorized, token failed' });
         }
     }
 
     if (!token) {
-        res.status(401).json({ message: 'Not authorized, no token' });
+        return res.status(401).json({ message: 'Not authorized, no token' });
     }
+};
+
+const DEFAULT_ADMIN_EMAILS = [
+    'alankritasthana12@gmail.com',
+    'techmasterskanpur@gmail.com',
+];
+
+exports.adminOnly = (req, res, next) => {
+    if (!req.user) {
+        return res.status(401).json({ message: 'Not authorized' });
+    }
+    const fromEnv = (process.env.ADMIN_EMAILS || '')
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean);
+    const allow = [...DEFAULT_ADMIN_EMAILS.map((e) => e.toLowerCase()), ...fromEnv];
+    const email = req.user.email?.toLowerCase().trim();
+    if (req.user.role === 'admin' || (email && allow.includes(email))) {
+        return next();
+    }
+    return res.status(403).json({ message: 'Admin access required' });
 };
