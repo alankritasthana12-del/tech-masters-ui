@@ -10,7 +10,8 @@
  * HOW TO RUN:
  *   1. Get a FREE Groq API key from: https://console.groq.com
  *      (Sign up → API Keys → Create API Key)
- *   2. Run: node generateDescriptions.js --key=YOUR_GROQ_KEY
+ *   2. Set GROQ_API_KEY in backend/.env (never commit real keys), or pass once:
+ *        node generateDescriptions.js --key=YOUR_GROQ_KEY
  *
  *   Optional flags:
  *     --dry-run        Preview what would be updated, without saving
