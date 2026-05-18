@@ -1,8 +1,25 @@
+/**
+ * productService.js
+ * ─────────────────
+ * All DB queries for products, wrapped in the Tech_Masters cache layer.
+ * Every public read path goes through cache.wrapSWR() so we always serve
+ * a response from memory while DB revalidation runs in the background.
+ */
+
 const mongoose = require('mongoose');
 const Product = require('../models/productModel');
+const {
+    productListCache,
+    productDetailCache,
+    categoriesCache,
+    buildKey,
+    wrapSWR,
+} = require('../utils/cache');
 
 const MAX_LIMIT_PUBLIC = 100;
 const DEFAULT_LIMIT = 24;
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -78,10 +95,9 @@ function sortStage(sort) {
     }
 }
 
-/**
- * Paginated product list (lean-shaped docs from aggregation).
- */
-async function listProducts(query) {
+// ── Core DB fetchers (no cache logic here – cache is applied at call site) ────
+
+async function _fetchProducts(query) {
     const page = Math.max(1, parseInt(query.page, 10) || 1);
     let limit = parseInt(query.limit, 10) || DEFAULT_LIMIT;
     if (Number.isNaN(limit) || limit < 1) limit = DEFAULT_LIMIT;
@@ -111,7 +127,7 @@ async function listProducts(query) {
         {
             $addFields: {
                 reviewCount: { $size: { $ifNull: ['$reviews', []] } },
-                numReviews: { $size: { $ifNull: ['$reviews', []] } },
+                numReviews:  { $size: { $ifNull: ['$reviews', []] } },
             },
         },
         { $sort: sortStage(sort) },
@@ -146,21 +162,15 @@ async function listProducts(query) {
         },
     ];
 
-    const [result] = await Product.aggregate(pipeline);
+    const [result] = await Product.aggregate(pipeline).allowDiskUse(false);
     const total = result?.metadata?.[0]?.total ?? 0;
     const items = result?.data ?? [];
     const pages = Math.ceil(total / limit) || 1;
 
-    return {
-        items,
-        total,
-        page,
-        pages,
-        limit,
-    };
+    return { items, total, page, pages, limit };
 }
 
-async function getCategories() {
+async function _fetchCategories() {
     return Product.aggregate([
         { $match: { category: { $exists: true, $ne: '' } } },
         {
@@ -181,9 +191,7 @@ async function getCategories() {
     ]);
 }
 
-async function getProductById(id) {
-    if (!id) return null;
-
+async function _fetchProductById(id) {
     const or = [];
     if (mongoose.Types.ObjectId.isValid(id)) {
         or.push({ _id: new mongoose.Types.ObjectId(id) });
@@ -194,14 +202,49 @@ async function getProductById(id) {
     if (!doc) return null;
 
     const reviewCount = Array.isArray(doc.reviews) ? doc.reviews.length : 0;
-    return {
-        ...doc,
-        numReviews: reviewCount,
-    };
+    return { ...doc, numReviews: reviewCount };
+}
+
+// ── Public API (cache-wrapped) ────────────────────────────────────────────────
+
+/**
+ * List products with full cache+SWR support.
+ * Skips cache for user-specific / search queries so stale search results
+ * are never served (search UX > cache benefit for free-text queries).
+ */
+async function listProducts(query) {
+    // Don't cache free-text searches – they are highly variable and infrequent
+    if (query.q && String(query.q).trim()) {
+        return _fetchProducts(query);
+    }
+
+    const key = buildKey('products', {
+        page:        query.page       || 1,
+        limit:       query.limit      || DEFAULT_LIMIT,
+        sort:        query.sort       || 'popular',
+        category:    query.category   || '',
+        categories:  query.categories || '',
+        minPrice:    query.minPrice   || '',
+        maxPrice:    query.maxPrice   || '',
+        inStock:     query.inStock    || '',
+        exclude:     query.exclude    || '',
+        minRating:   query.minRating  || '',
+    });
+
+    return wrapSWR(productListCache, key, () => _fetchProducts(query), 60);
+}
+
+async function getCategories() {
+    return wrapSWR(categoriesCache, 'all', _fetchCategories, 600);
+}
+
+async function getProductById(id) {
+    if (!id) return null;
+    return wrapSWR(productDetailCache, String(id), () => _fetchProductById(id), 240);
 }
 
 /**
- * Admin inventory: full fields, higher limit, still paginated.
+ * Admin inventory – NEVER cached (admins need real-time data).
  */
 async function listProductsInventory(query) {
     const page = Math.max(1, parseInt(query.page, 10) || 1);
@@ -218,14 +261,14 @@ async function listProductsInventory(query) {
         : [];
 
     const match = buildListMatch({
-        category: categoriesList.length ? undefined : query.category,
+        category:   categoriesList.length ? undefined : query.category,
         categories: categoriesList.length ? categoriesList : undefined,
-        q: query.q,
-        minPrice: query.minPrice,
-        maxPrice: query.maxPrice,
-        inStock: query.inStock,
-        excludeId: null,
-        minRating: query.minRating,
+        q:          query.q,
+        minPrice:   query.minPrice,
+        maxPrice:   query.maxPrice,
+        inStock:    query.inStock,
+        excludeId:  null,
+        minRating:  query.minRating,
     });
 
     const [count, items] = await Promise.all([
@@ -238,14 +281,7 @@ async function listProductsInventory(query) {
     ]);
 
     const pages = Math.ceil(count / limit) || 1;
-
-    return {
-        items,
-        total: count,
-        page,
-        pages,
-        limit,
-    };
+    return { items, total: count, page, pages, limit };
 }
 
 module.exports = {

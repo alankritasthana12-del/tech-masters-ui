@@ -1,5 +1,4 @@
 import React, { Suspense, lazy } from "react";
-import ForgotPassword from "./pages/ForgotPassword";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -8,15 +7,24 @@ import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom
 import { AppProvider, useAuth } from "@/context/AppContext";
 import ScrollToTop from "@/components/ScrollToTop";
 
+// ── Critical path: eagerly loaded (small, renders first) ──────────────────────
 import Index from "./pages/Index";
-import Login from "./pages/Login";
-import Signup from "./pages/Signup";
-import ProductListing from "./pages/ProductListing";
-import ProductDetail from "./pages/ProductDetail";
-import Cart from "./pages/Cart";
-import Wishlist from "./pages/Wishlist";
-import Checkout from "./pages/Checkout";
-import PaymentStatus from "./pages/PaymentStatus";
+import NotFound from "./pages/NotFound";
+
+// ── Non-critical: lazy-loaded (downloaded only when user navigates there) ────
+const Login           = lazy(() => import("./pages/Login"));
+const Signup          = lazy(() => import("./pages/Signup"));
+const ForgotPassword  = lazy(() => import("./pages/ForgotPassword"));
+const ProductListing  = lazy(() => import("./pages/ProductListing"));
+const ProductDetail   = lazy(() => import("./pages/ProductDetail"));
+const Cart            = lazy(() => import("./pages/Cart"));
+const Wishlist        = lazy(() => import("./pages/Wishlist"));
+const Checkout        = lazy(() => import("./pages/Checkout"));
+const PaymentStatus   = lazy(() => import("./pages/PaymentStatus"));
+const ShippingPolicy  = lazy(() => import("./pages/ShippingPolicy"));
+const TermsOfUse      = lazy(() => import("./pages/TermsOfUse"));
+const PrivacyPolicy   = lazy(() => import("./pages/PrivacyPolicy"));
+const AboutUs         = lazy(() => import("./pages/AboutUs"));
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const DashboardProfile = lazy(() => import("./pages/dashboard/DashboardProfile"));
@@ -27,23 +35,24 @@ const OrderDetail = lazy(() => import("./pages/dashboard/OrderDetail"));
 const AdminLayout = lazy(() => import("./pages/admin/AdminLayout"));
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 
-import NotFound from "./pages/NotFound";
-
-import ShippingPolicy from "./pages/ShippingPolicy";
-import TermsOfUse from "./pages/TermsOfUse";
-import PrivacyPolicy from "./pages/PrivacyPolicy";
-import AboutUs from "./pages/AboutUs";
-
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Loader2 } from "lucide-react";
 
+/**
+ * QueryClient – production-tuned caching defaults.
+ *   staleTime: how long cached data is considered fresh (no refetch).
+ *   gcTime:    how long unused cache entries survive before garbage collection.
+ *   retry:     exponential backoff on failure (2 retries max).
+ */
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 20_000,
-      retry: 1,
-      refetchOnWindowFocus: false,
+      staleTime:            30_000,    // 30 s – don't refetch on every render
+      gcTime:          5 * 60_000,    // 5 min – keep data in memory after unmount
+      retry:                2,
+      retryDelay:           (attempt) => Math.min(1000 * 2 ** attempt, 10_000),
+      refetchOnWindowFocus: false,    // don't blast the backend when tab refocuses
     },
   },
 });

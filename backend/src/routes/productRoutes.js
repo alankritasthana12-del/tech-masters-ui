@@ -1,6 +1,6 @@
 const express = require('express');
-const router = express.Router();
-const multer = require('multer');
+const router  = express.Router();
+const multer  = require('multer');
 const rateLimit = require('express-rate-limit');
 const upload = multer({ dest: 'uploads/' });
 
@@ -12,6 +12,7 @@ const {
     deleteProduct,
     deleteAllProducts,
     createProductReview,
+    getCacheStats,
 } = require('../controllers/productController');
 
 const { fetchImage } = require('../controllers/imageController');
@@ -25,8 +26,10 @@ const uploadLimiter = rateLimit({
     legacyHeaders: false,
 });
 
+// ── Image proxy (unchanged) ───────────────────────────────────────────────────
 router.get('/proxy/image', fetchImage);
 
+// ── Admin-only ────────────────────────────────────────────────────────────────
 router.get('/inventory', protect, adminOnly, getProductsInventory);
 
 router.post(
@@ -40,12 +43,15 @@ router.post(
 
 router.delete('/delete-all', protect, adminOnly, deleteAllProducts);
 
+// ── Cache stats (admin only) ──────────────────────────────────────────────────
+router.get('/cache-stats', protect, adminOnly, getCacheStats);
+
+// ── Reviews ───────────────────────────────────────────────────────────────────
 router.post('/:id/reviews', protect, createProductReview);
 
-router.get('/', getProducts);
-
+// ── Public product endpoints ──────────────────────────────────────────────────
+router.get('/',    getProducts);
 router.get('/:id', getProductById);
-
 router.delete('/:id', protect, adminOnly, deleteProduct);
 
 module.exports = router;
